@@ -2,9 +2,10 @@
 
 namespace App\Services;
 
-use App\Jobs\ReleaseExpiredHoldJob;
 use App\Models\Hold;
 use App\Models\Product;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class HoldService extends BaseService
@@ -16,17 +17,23 @@ class HoldService extends BaseService
 
     public function create(array $data)
     {
-        return DB::transaction(function () use ($data) {
-            $product = Product::lockForUpdate()->findOrFail($data['product_id']);
+        $productId = $data['product_id'];
+        $lock = Cache::lock("product_hold_{$productId}", 5);
 
-            if ($product->availableStock() < $data['qty']) {
-                throw new \Exception('Insufficient stock available');
-            }
+        try {
+            return $lock->block(3, function () use ($data, $productId) {
+                return DB::transaction(function () use ($data, $productId) {
+                    $product = Product::lockForUpdate()->findOrFail($productId);
 
-            $hold = $this->model->create($data);
+                    if ($product->availableStock() < $data['qty']) {
+                        throw new \Exception('Insufficient stock available');
+                    }
 
-            return $hold;
-
-        }, 3);
+                    return Hold::create($data);
+                });
+            });
+        } catch (LockTimeoutException $e) {
+            throw new \Exception('This product is currently being reserved. Please try again shortly.');
+        }
     }
 }

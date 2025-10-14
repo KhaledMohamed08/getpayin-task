@@ -17,7 +17,7 @@ return new class extends Migration
             $table->foreignIdFor(Product::class)->constrained()->cascadeOnDelete();
             $table->unsignedInteger('qty');
             $table->timestamp('expires_at');
-            $table->string('status')->default('active'); // active, completed, expired
+            $table->string('status')->default('active'); // active, used, expired
             $table->timestamps();
         });
     }
