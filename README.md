@@ -1,61 +1,325 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Flash Sale API
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+A high-performance Laravel API designed to handle limited-stock product sales during flash sales with robust concurrency control, preventing overselling while supporting short-lived holds, checkout processes, and idempotent payment webhooks.
 
-## About Laravel
+## 🚀 Features
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+- **Concurrency-Safe Stock Management**: Prevents overselling through database locking and cache-based synchronization
+- **Short-Lived Product Holds**: 2-minute reservation system with automatic expiration
+- **Idempotent Payment Webhooks**: Handles duplicate webhook calls safely
+- **Queue-Based Hold Release**: Automated cleanup of expired holds
+- **Comprehensive Testing**: Full flow testing with concurrency scenarios
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## 🏗️ Architecture
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+### Core Components
 
-## Learning Laravel
+- **Products**: Limited-stock items available for flash sale
+- **Holds**: Temporary reservations that lock stock for 2 minutes
+- **Orders**: Purchase requests linked to holds
+- **Payment Webhooks**: Idempotent payment processing notifications
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+### Key Technologies
 
-You may also try the [Laravel Bootcamp](https://bootcamp.laravel.com), where you will be guided through building a modern Laravel application from scratch.
+- **Laravel 12**: Modern PHP framework
+- **Database Transactions**: ACID compliance for data integrity
+- **Redis/Predis**: Caching and distributed locking
+- **Queue System**: Background job processing
+- **Laravel Sanctum**: API authentication
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+## 📋 API Endpoints
 
-## Laravel Sponsors
+### Products
+```http
+GET /api/products
+GET /api/products/{id}
+```
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+### Holds
+```http
+POST /api/holds
+Content-Type: application/json
 
-### Premium Partners
+{
+    "product_id": 1,
+    "qty": 2
+}
+```
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+### Orders
+```http
+POST /api/orders
+Content-Type: application/json
 
-## Contributing
+{
+    "hold_id": 1
+}
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+### Payment Webhooks
+```http
+POST /api/payments/webhook
+Content-Type: application/json
 
-## Code of Conduct
+{
+    "order_id": 1,
+    "status": "success|failed",
+    "idempotency_key": "unique-key-123"
+}
+```
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## 🔄 Flash Sale Flow
 
-## Security Vulnerabilities
+1. **Product Discovery**: Customer browses available products
+2. **Hold Creation**: Customer reserves stock for 2 minutes
+3. **Order Placement**: Customer creates order using active hold
+4. **Payment Processing**: External payment system processes payment
+5. **Webhook Notification**: Payment result updates order status
+6. **Stock Deduction**: Successful payments reduce available stock
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+## 🛡️ Concurrency & Race Condition Prevention
 
-## License
+### Multi-Layer Protection
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+1. **Database Row Locking**: `lockForUpdate()` prevents concurrent modifications
+2. **Cache-Based Locks**: Redis locks for product-specific operations
+3. **Available Stock Calculation**: Real-time stock minus active holds
+4. **Transaction Isolation**: Database transactions ensure consistency
+
+### Hold Management
+
+```php
+// Automatic expiration handling
+Hold::creating(function ($hold) {
+    $hold->expires_at = now()->addMinutes(2);
+});
+
+// Queue-based cleanup
+ReleaseExpiredHoldJob::dispatch($hold->id)->delay($hold->expires_at);
+```
+
+## 🔒 Idempotent Payment Processing
+
+The webhook system ensures duplicate payments are handled safely:
+
+```php
+// Idempotency check
+if (PaymentWebhook::where('idempotency_key', $key)->exists()) {
+    return response(['message' => 'Already processed']);
+}
+
+// Atomic processing
+DB::transaction(function () use ($data) {
+    // Process payment and update order/stock
+});
+```
+
+## 📊 Database Schema
+
+### Products
+```sql
+- id (primary key)
+- name (string)
+- price (decimal 10,2)
+- stock (unsigned integer)
+- timestamps
+```
+
+### Holds
+```sql
+- id (primary key)
+- product_id (foreign key)
+- qty (unsigned integer)
+- expires_at (timestamp)
+- status (active|used|expired)
+- timestamps
+```
+
+### Orders
+```sql
+- id (primary key)
+- hold_id (foreign key)
+- amount (decimal 10,2)
+- status (pending|paid|cancelled)
+- timestamps
+```
+
+### Payment Webhooks
+```sql
+- id (primary key)
+- idempotency_key (unique string)
+- payload (json)
+- timestamps
+```
+
+## 🧪 Testing
+
+Run the comprehensive test suite:
+
+```bash
+# Run all tests
+composer test
+
+# Run specific flash sale flow test
+php artisan test --filter FlashSaleFlowTest
+```
+
+### Test Coverage
+
+- ✅ Complete flash sale flow
+- ✅ Concurrency scenarios
+- ✅ Hold expiration handling
+- ✅ Payment webhook idempotency
+- ✅ Stock consistency
+- ✅ Error handling
+
+## 🚀 Installation & Setup
+
+### Prerequisites
+
+- PHP 8.2+
+- Composer
+- Redis (for caching and locks)
+- MySQL/PostgreSQL
+
+### Quick Start
+
+```bash
+# Clone and setup
+git clone <repository-url>
+cd flash-sale-api
+
+# Install dependencies
+composer install
+
+# Environment setup
+cp .env.example .env
+php artisan key:generate
+
+# Database setup
+php artisan migrate
+php artisan db:seed
+
+# Start development server
+composer dev
+```
+
+### Development Scripts
+
+```bash
+# Full development environment (server + queue + logs + vite)
+composer dev
+
+# Run tests
+composer test
+
+# Code formatting
+./vendor/bin/pint
+```
+
+## 🔧 Configuration
+
+### Environment Variables
+
+```env
+# Database
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=flash_sale
+DB_USERNAME=root
+DB_PASSWORD=
+
+# Redis
+REDIS_HOST=127.0.0.1
+REDIS_PASSWORD=null
+REDIS_PORT=6379
+
+# Queue
+QUEUE_CONNECTION=redis
+```
+
+### Hold Configuration
+
+- **Default Hold Duration**: 2 minutes
+- **Lock Timeout**: 3 seconds
+- **Cache Lock Duration**: 5 seconds
+
+## 🏃‍♂️ Performance Considerations
+
+### Optimizations
+
+- **Database Indexing**: Optimized queries for holds and products
+- **Eager Loading**: Reduced N+1 queries in relationships
+- **Queue Processing**: Background hold cleanup
+- **Cache Strategy**: Redis for distributed locks
+
+### Scalability
+
+- **Horizontal Scaling**: Stateless API design
+- **Database Sharding**: Product-based partitioning possible
+- **Load Balancing**: Multiple API instances supported
+- **Queue Workers**: Multiple workers for job processing
+
+## 📈 Monitoring & Observability
+
+### Key Metrics
+
+- Hold creation rate
+- Hold expiration rate
+- Order completion rate
+- Stock accuracy
+- Webhook processing time
+
+### Logging
+
+- Hold lifecycle events
+- Payment webhook processing
+- Stock level changes
+- Error conditions
+
+## 🔐 Security
+
+### API Security
+
+- **Request Validation**: Comprehensive input validation
+- **SQL Injection Prevention**: Eloquent ORM protection
+- **CSRF Protection**: Laravel built-in CSRF tokens
+- **Rate Limiting**: Configurable request limits
+
+### Data Protection
+
+- **Encrypted Storage**: Sensitive data encryption
+- **Access Control**: Role-based permissions
+- **Audit Trail**: Complete transaction logging
+
+## 🤝 Contributing
+
+1. Fork the repository
+2. Create a feature branch
+3. Write tests for new functionality
+4. Ensure all tests pass
+5. Submit a pull request
+
+### Code Standards
+
+- PSR-12 coding standards
+- Laravel Pint for formatting
+- Comprehensive test coverage
+- Clear documentation
+
+## 📄 License
+
+This project is licensed under the MIT License - see the LICENSE file for details.
+
+## 🆘 Support
+
+For support and questions:
+
+- Create an issue in the repository
+- Check the test files for usage examples
+- Review the API documentation
+
+---
+
+**Built with ❤️ using Laravel 12**
